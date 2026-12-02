@@ -21,6 +21,11 @@
       </div>
       <div id="data-table" class="table-host"></div>
     </section>
+    <section class="panel panel-secondary">
+      <h2>超温事件灯 · survey 读口（快照门槛键 + 旁路指纹集峰值签）</h2>
+      <pre id="survey-lights-out" class="summary-box">加载事件灯…</pre>
+      <p class="chain-note">事件灯不盲信超温事件裸状态：峰值未达门槛即使被旧路径写成「已关」，也判为假关红灯，不借交班贯验造双绿。</p>
+    </section>
     <section class="panel">
       <h2>业务写入</h2>
       <form id="action-form" class="action-form" data-write-only>

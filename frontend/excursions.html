@@ -10,23 +10,35 @@
   <div class="main-col">
     <header class="top-bar">
       <h1>超温事件</h1>
-      <p class="page-desc">未关超温阻断交班贯验双绿</p>
+      <p class="page-desc">未关超温阻断交班贯验双绿；关闭前必须核对峰值门槛，未达门槛一律拒关</p>
       <p id="session-banner" class="session-banner">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash-bar hidden"></div>
     <section class="panel">
       <div class="panel-head">
         <h2>当前数据</h2>
-        <button type="button" id="btn-refresh">刷新</button>
+        <div class="panel-head-actions">
+          <label class="shift-tag">班次
+            <input id="cs-shift" type="text" placeholder="如 甲班" maxlength="12" />
+          </label>
+          <button type="button" id="btn-refresh">刷新</button>
+        </div>
       </div>
       <div id="data-table" class="table-host"></div>
+    </section>
+    <section class="panel panel-secondary">
+      <h2>事件详情 · 峰值对门槛</h2>
+      <p class="chain-note">点行内「详情对门槛」读取正式峰值、门槛键、峰值签与旁路影子；未达门槛的关闭会在此显示拒因。</p>
+      <pre id="exc-detail-out" class="summary-box">尚未选择事件。可先看巴苗托11（BOX-巴苗托11）的峰值数字，再点「关闭事件」观察拒因。</pre>
+      <h2>事件读集合 · 按被选边拆开</h2>
+      <pre id="exc-split-out" class="summary-box">加载拆边读集合…</pre>
     </section>
     <section class="panel">
       <h2>业务写入</h2>
       <form id="action-form" class="action-form" data-write-only>
         <label>箱号<input name="box_code" type="text" required /></label>
-        <label>峰值℃<input name="peak_c" type="number" required /></label>
-        <label>阈值℃<input name="threshold_c" type="number" required /></label>
+        <label>峰值℃<input name="peak_c" type="number" step="0.1" required /></label>
+        <label>阈值℃<input name="threshold_c" type="number" step="0.1" required /></label>
         <label>状态（未关/已关）<input name="status" type="text" required /></label>
         <button type="submit" data-write-only>提交本页写入</button>
       </form>
@@ -39,11 +51,11 @@
     <section class="panel panel-cross">
       <h2>跨表联检读口</h2>
       <div class="cross-row">
-        <label>箱号<input id="cross-box" placeholder="例如 BOX-霜桥3" /></label>
+        <label>箱号<input id="cross-box" placeholder="例如 BOX-霜桥3 / BOX-巴苗托11" /></label>
         <button type="button" id="btn-cross">联检</button>
       </div>
       <pre id="cross-box-out" class="summary-box"></pre>
-      <p class="chain-note">联检结果来自 linkage，不是本页单点状态。</p>
+      <p class="chain-note">联检结果来自 linkage，不是本页单点状态；峰门槛判定走 excursion_svc + 冷链快照 + 旁路账册。</p>
     </section>
   </div>
   <aside id="drawer-nav" class="drawer ice"></aside>

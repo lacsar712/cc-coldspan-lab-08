@@ -9,6 +9,7 @@ from litestar.exceptions import HTTPException
 
 from auth import can_write
 from services import (
+    bypass_svc,
     excursion_svc,
     hold_svc,
     intake_svc,
@@ -115,6 +116,64 @@ async def api_linkage_evaluate(request: Request, data: dict[str, Any]) -> dict[s
     }
 
 
+# ---------------------------------------------------------------------------
+# coldspan-08：峰门槛未达仍关事件 · 专属读/写口
+# ---------------------------------------------------------------------------
+
+
+@post("/api/excursions/{item_id:int}/close", name="close_excursion_cs08")
+async def api_excursion_close(
+    request: Request, item_id: int, data: dict[str, Any]
+) -> dict[str, Any]:
+    """事件席关闭口：箱号锁 + 峰值门槛核对；未达门槛 400 且返回中文拒因。"""
+    u = _require_write(request)
+    shift_tag = str((data or {}).get("shift_tag") or "").strip() or None
+    try:
+        result = excursion_svc.close_event(
+            item_id, u["username"], shift_tag=shift_tag
+        )
+    except ValueError as e:
+        # PeakThresholdRejected / EventAlreadyClosed / BoxLockBusy 均为 ValueError 子类，
+        # detail 即事件列表/flash 可读的中文拒因。
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"item": result["item"], "gate": result["gate"]}
+
+
+@get("/api/excursions/{item_id:int}/detail", name="excursion_detail_cs08")
+async def api_excursion_detail(request: Request, item_id: int) -> dict[str, Any]:
+    """事件详情：峰值对门槛、快照键、旁路影子、派生灯。"""
+    _user(request)
+    detail = excursion_svc.detail_view(item_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="记录不存在")
+    return {"detail": detail}
+
+
+@get("/api/excursions/read-set", name="excursion_read_set_cs08")
+async def api_excursion_read_set(request: Request) -> dict[str, Any]:
+    """事件读集合按被选边拆开：已核验关闭 / 假关 / 未关。"""
+    _user(request)
+    return excursion_svc.read_split()
+
+
+@get("/api/surveys/event-lights", name="survey_event_lights_cs08")
+async def api_survey_event_lights(request: Request) -> dict[str, Any]:
+    """survey_svc 事件灯读口：快照门槛键 + 旁路指纹集峰值签。"""
+    _user(request)
+    return {"lights": survey_svc.event_lights()}
+
+
+@get("/api/cs08/reconcile/{box_code:str}", name="cs08_shadow_reconcile")
+async def api_cs08_reconcile(request: Request, box_code: str) -> dict[str, Any]:
+    """同事务双写联查影子对账（race_cs_08 脚本与事件席核验共用）。"""
+    _user(request)
+    return {
+        "box_code": box_code,
+        "reconcile": bypass_svc.reconcile(box_code),
+        "light": survey_svc.event_light_for_box(box_code),
+    }
+
+
 def _bind_crud(svc: Any, prefix: str, tag: str) -> list[Callable[..., Any]]:
     @get(prefix, name=f"list_{tag}")
     async def list_items(request: Request) -> dict[str, Any]:
@@ -178,6 +237,11 @@ API_HANDLERS: list[Any] = [
     api_policy,
     api_health,
     api_linkage_evaluate,
+    api_excursion_close,
+    api_excursion_detail,
+    api_excursion_read_set,
+    api_survey_event_lights,
+    api_cs08_reconcile,
     *_bind_crud(lane_svc, "/api/lanes", "lanes"),
     *_bind_crud(intake_svc, "/api/intake", "intake"),
     *_bind_crud(logger_svc, "/api/loggers", "loggers"),

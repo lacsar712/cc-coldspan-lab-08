@@ -115,11 +115,12 @@ window.CS = {
         )
         .join("");
   },
-  statusBadge(st) {
-    const cls = this.STATUS_CLASS[st] || "st-neutral";
+  statusBadge(st, tone) {
+    const cls = tone || this.STATUS_CLASS[st] || "st-neutral";
     return `<span class="badge ${cls}">${this.esc(st)}</span>`;
   },
-  renderTable(host, items, preferredKeys) {
+  renderTable(host, items, preferredKeys, opts) {
+    opts = opts || {};
     if (!host) return;
     if (!items || !items.length) {
       host.innerHTML = '<p class="empty">暂无数据 · seed 启动后应有样例</p>';
@@ -136,13 +137,18 @@ window.CS = {
       html += "<tr>";
       for (const k of keys) {
         const v = row[k];
-        if (k === "status" || k === "kit_light") {
+        if (k === "status" && opts.statusKey && row[opts.statusKey]) {
+          // coldspan-08：超温页状态列改读派生事件灯（快照门槛 + 旁路指纹签），
+          // 低峰未达门槛/假关不再渲染成 st-ok 绿徽。
+          html += `<td>${this.statusBadge(row[opts.statusKey], row.light_tone)}</td>`;
+        } else if (k === "status" || k === "kit_light") {
           html += `<td>${this.statusBadge(v)}</td>`;
         } else {
           html += `<td>${this.esc(v)}</td>`;
         }
       }
-      html += `<td class="row-actions"><button type="button" class="btn-sm" data-status-id="${row.id}" data-write-only>改状态</button></td>`;
+      const extraActions = typeof opts.rowActions === "function" ? opts.rowActions(row) : "";
+      html += `<td class="row-actions">${extraActions}<button type="button" class="btn-sm" data-status-id="${row.id}" data-write-only>改状态</button></td>`;
       html += "</tr>";
     }
     html += "</tbody></table>";
@@ -198,10 +204,13 @@ window.CS = {
       out.textContent = String(e.message || e);
     }
   },
-  bindPage({ active, apiBase, preferredKeys, formMap }) {
+  bindPage({ active, apiBase, preferredKeys, formMap, statusKey, rowActions }) {
     async function reload() {
       const data = await CS.api("GET", apiBase);
-      CS.renderTable(document.getElementById("data-table"), data.items, preferredKeys);
+      CS.renderTable(document.getElementById("data-table"), data.items, preferredKeys, {
+        statusKey,
+        rowActions,
+      });
       CS.wireStatusButtons(apiBase, reload);
       const s = await CS.api("GET", apiBase + "/summary");
       const el = document.getElementById("summary-box");
@@ -211,6 +220,8 @@ window.CS = {
       }
       await CS.loadOverview();
     }
+    // 供页面专属按钮（如超温页「关闭事件/详情」）在动作完成后刷新本表。
+    CS._pageReload = reload;
     document.getElementById("action-form")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       if (!CS.canWrite()) {

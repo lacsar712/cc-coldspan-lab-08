@@ -172,3 +172,17 @@ button:disabled, .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
   }
   .drawer .brand, .drawer-sub { grid-column: 1 / -1; }
 }
+
+/* coldspan-08 超温事件席：班次输入与行内关闭/详情按钮 */
+.panel-head-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.shift-tag { font-size: 0.84rem; display: inline-flex; align-items: center; gap: 0.35rem; }
+.shift-tag input {
+  width: 7.5rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #b9d5db;
+  border-radius: 8px;
+}
+.row-actions { white-space: nowrap; }
+.btn-close-event { background: #fdecea; color: var(--danger); border-color: #f3c2bd; }
+.btn-close-event:hover { background: #fbd9d5; }
+[data-cs-detail] { background: #eef7fa; color: #155e6b; border-color: #b9d5db; }

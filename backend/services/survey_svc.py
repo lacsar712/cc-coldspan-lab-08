@@ -1,14 +1,32 @@
 # -*- coding: utf-8 -*-
-"""冷链跨段 · 交班贯验服务。"""
+"""冷链跨段 · 交班贯验服务。
+
+coldspan-08 增补「事件灯」读口（本服务持有交班/事件札的综合灯语）：
+事件灯不盲信 excursion.status，而是改读冷链快照峰值门槛键（正式边）与
+中转旁路账册的旁路指纹集峰值签（旁路边），由 services.event_lamp 统一判定，
+确保「峰值未达门槛」的事件不会被事件灯写成已关闭假绿。
+交班贯验自身的状态机（待贯验/已贯验、齐套灯）保持不变，不借关事件造双绿。
+"""
 from __future__ import annotations
 
 from typing import Any
 
 from db import audit, connect, now_iso
+from services import event_lamp
 
 
 def _row(r: Any) -> dict[str, Any]:
     return dict(r)
+
+
+def event_light_for_box(box_code: str) -> dict[str, Any]:
+    """事件灯（单箱）：快照门槛 + 旁路指纹签联读的派生灯结论。"""
+    return event_lamp.lights_for_box(box_code)
+
+
+def event_lights(limit: int = 200) -> list[dict[str, Any]]:
+    """事件灯集合（每个有超温事件的箱一盏主灯），供 /api/surveys/event-lights。"""
+    return event_lamp.all_lights(limit)
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -64,7 +82,14 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     if not old:
         raise ValueError("记录不存在")
     with connect() as conn:
-        conn.execute("UPDATE handoff_survey SET status=?, updated_at=? WHERE id=?", (status, now_iso(), item_id))
+        # 收口时回填 concluded_at；其余状态只更新 updated_at。
+        if status == "已贯验" and not old.get("concluded_at"):
+            conn.execute(
+                "UPDATE handoff_survey SET status=?, concluded_at=?, updated_at=? WHERE id=?",
+                (status, now_iso(), now_iso(), item_id),
+            )
+        else:
+            conn.execute("UPDATE handoff_survey SET status=?, updated_at=? WHERE id=?", (status, now_iso(), item_id))
         conn.commit()
     audit("handoff_survey", item_id, "status", transition_note("handoff_survey", str(old.get("status")), status), actor)
     item = get_item(item_id)
@@ -91,7 +116,7 @@ def summarize() -> dict[str, Any]:
 
 
 def assert_business_note() -> str:
-    return "交班贯验写口归属本服务；跨表联检须显式调用邻服务，禁止单点冒充齐套。"
+    return "交班贯验写口归属本服务；事件灯改读冷链快照峰值键与旁路指纹集，禁止借关事件冒充双绿。"
 
 
 def cross_check_notes(box_code: str) -> dict[str, Any]:
@@ -108,6 +133,7 @@ def cross_check_notes(box_code: str) -> dict[str, Any]:
         "holds": [dict(r) for r in holds],
         "seals": [dict(r) for r in seals],
         "certs": [dict(r) for r in certs],
+        "event_light": event_lamp.lights_for_box(box_code),
         "note": assert_business_note(),
     }
 
@@ -128,6 +154,7 @@ def describe_for_page() -> dict[str, Any]:
         "table": "handoff_survey",
         "summary": summarize(),
         "risks": list_open_risks(),
+        "event_lights": event_lights(50),
         "note": assert_business_note(),
     }
 

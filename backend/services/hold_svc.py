@@ -1,14 +1,126 @@
 # -*- coding: utf-8 -*-
-"""冷链跨段 · 扣留匣服务。"""
+"""冷链跨段 · 扣留匣服务。
+
+coldspan-08 增补「箱号锁」写口：同一箱号的关闭/扣留争用经 ``box_lock`` 表
+互斥串行（两班同时关同一箱事件时，只允许一个持锁者进入关闭事务）。
+锁能力归属本服务（扣留匣即箱号在途押扣的锁口），excursion_svc 显式调用，
+不做单点冒充。
+"""
 from __future__ import annotations
 
-from typing import Any
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterator
 
 from db import audit, connect, now_iso
 
 
+class BoxLockBusy(ValueError):
+    """箱号锁正被另一班次持有，争用方不得并行关闭同一箱。"""
+
+
 def _row(r: Any) -> dict[str, Any]:
     return dict(r)
+
+
+def _expiry_iso(ttl_seconds: float) -> str:
+    return (
+        datetime.now(timezone.utc) + timedelta(seconds=float(ttl_seconds))
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def acquire_box_lock(
+    box_code: str,
+    holder: str,
+    shift_tag: str | None = None,
+    ttl_seconds: float = 60.0,
+    wait_seconds: float = 3.0,
+) -> dict[str, Any]:
+    """原子获取箱号锁；已被持有则短轮询等待，超时抛 ``BoxLockBusy``。
+
+    持锁行立即提交（独立事务），保证跨线程/跨进程可见；TTL 过期的僵死锁
+    可被新持锁者接管。
+    """
+    deadline = time.monotonic() + max(0.0, float(wait_seconds))
+    busy_message = f"箱号 {box_code} 的箱号锁正被其他班次持有，同一箱不得并行关闭"
+    while True:
+        with connect() as conn:
+            conn.execute("PRAGMA busy_timeout=5000")
+            ts = now_iso()
+            expires_at = _expiry_iso(ttl_seconds)
+            try:
+                conn.execute(
+                    "INSERT INTO box_lock(box_code, holder, shift_tag, locked_at, expires_at, created_at)"
+                    " VALUES (?,?,?,?,?,?)",
+                    (box_code, holder, shift_tag, ts, expires_at, ts),
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM box_lock WHERE box_code=?", (box_code,)
+                ).fetchone()
+                return _row(row)
+            except sqlite3.IntegrityError:
+                row = conn.execute(
+                    "SELECT * FROM box_lock WHERE box_code=?", (box_code,)
+                ).fetchone()
+                if row is not None and row["expires_at"] and row["expires_at"] < ts:
+                    # 僵死锁（持锁进程崩溃且超过 TTL）：接管
+                    conn.execute("DELETE FROM box_lock WHERE box_code=?", (box_code,))
+                    conn.commit()
+                    continue
+                holder_desc = (
+                    f"{row['holder']}（{row['shift_tag']}）"
+                    if row is not None and row["shift_tag"]
+                    else (row["holder"] if row is not None else "其他班次")
+                )
+                busy_message = (
+                    f"箱号 {box_code} 的箱号锁正被 {holder_desc} 持有，"
+                    "同一箱号的关闭/扣留争用须串行，禁止两班各关一次"
+                )
+        if time.monotonic() >= deadline:
+            raise BoxLockBusy(busy_message)
+        time.sleep(0.02)
+
+
+def release_box_lock(box_code: str, holder: str) -> int:
+    """释放本人持有的箱号锁；只删 holder 匹配的行，避免误放他人锁。"""
+    with connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM box_lock WHERE box_code=? AND holder=?",
+            (box_code, holder),
+        )
+        conn.commit()
+        return int(cur.rowcount)
+
+
+def lock_holder(box_code: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM box_lock WHERE box_code=?", (box_code,)).fetchone()
+    return _row(row) if row else None
+
+
+@contextmanager
+def box_lock(
+    box_code: str,
+    holder: str,
+    shift_tag: str | None = None,
+    ttl_seconds: float = 60.0,
+    wait_seconds: float = 3.0,
+) -> Iterator[dict[str, Any]]:
+    """箱号锁上下文：进入获取、退出释放（异常也释放）。"""
+    lock = acquire_box_lock(
+        box_code,
+        holder,
+        shift_tag=shift_tag,
+        ttl_seconds=ttl_seconds,
+        wait_seconds=wait_seconds,
+    )
+    try:
+        yield lock
+    finally:
+        release_box_lock(box_code, holder)
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -86,7 +198,7 @@ def summarize() -> dict[str, Any]:
 
 
 def assert_business_note() -> str:
-    return "扣留匣写口归属本服务；跨表联检须显式调用邻服务，禁止单点冒充齐套。"
+    return "扣留匣写口归属本服务；箱号锁由本服务提供；跨表联检须显式调用邻服务，禁止单点冒充齐套。"
 
 
 def cross_check_notes(box_code: str) -> dict[str, Any]:
